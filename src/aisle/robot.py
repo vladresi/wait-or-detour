@@ -97,6 +97,9 @@ def shorten(world, path, here, spots, pull=True):
     Without `pull` only the first cell centre may be skipped.
     """
     points = [here] + [centre(c) for c in path]
+    # already on the way to the second cell: going back to the first centre would lead past the robot again
+    if len(points) > 2 and segment_distance(here, points[1], points[2]) < 0.02:
+        del points[1]
 
     def open_line(a, b):
         return world.open_line(a, b, ROBOT_R + 0.06) and all(segment_distance(s, a, b) > 0.21 for _, s in spots)
@@ -126,10 +129,17 @@ class Trip:
         self.changes = 0
 
     # --- sensing -----------------------------------------------------------
+    def observe(self):
+        """Carts in view and their positions. The Webots robot replaces this with its lidar."""
+        return {k: (c.x, c.y) for k, c in enumerate(self.w.carts) if self.w.sees((self.x, self.y), (c.x, c.y))}
+
+    def vacant(self, k):
+        """Is the place where cart k was last seen in plain view?"""
+        return self.w.sees((self.x, self.y), self.seen[k][0])
+
     def scan(self):
-        here = (self.x, self.y)
-        visible = {k: (c.x, c.y) for k, c in enumerate(self.w.carts) if self.w.sees(here, (c.x, c.y))}
-        empty = [k for k, s in self.seen.items() if k not in visible and self.w.sees(here, s[0])]
+        visible = self.observe()
+        empty = [k for k in self.seen if k not in visible and self.vacant(k)]
         self.scans.append((self.t, visible, empty))
         if len(self.scans) <= self.delay:
             return
@@ -268,6 +278,8 @@ class Trip:
             near = np.minimum(near, gap)
         if self.m.planner == "article":
             room = np.maximum(0, np.minimum(rooms.min(axis=0), near))     # eq. 20, racks and carts alike
+            left = math.dist((self.x, self.y), centre(self.w.goal))       # it slows down near the goal (Figs. 9 and 10)
+            ok &= (v <= max(0.1, left)) | (v <= vs[0])
             ok &= (v <= np.sqrt(2 * room * BRAKE)) & (np.abs(w) <= np.sqrt(2 * room * W_ACC)) | (v < 1e-9)
         if not ok.any():
             self.v, self.om = max(0.0, self.v - BRAKE * DT), self.om
@@ -311,6 +323,16 @@ class Trip:
         return self.x + chord * np.cos(self.yaw + turn / 2), self.y + chord * np.sin(self.yaw + turn / 2)
 
     # --- the trip ----------------------------------------------------------
+    def move(self):
+        """Drive for one cycle, let the carts move, return the distance driven. Webots replaces this with physics."""
+        mid = self.yaw + self.om * DT / 2
+        self.x += self.v * DT * math.cos(mid)
+        self.y += self.v * DT * math.sin(mid)
+        self.yaw = math.remainder(self.yaw + self.om * DT, 2 * math.pi)
+        for c in self.w.carts:
+            c.step(DT, (self.x, self.y))
+        return self.v * DT
+
     def run(self, on_step=None):
         goal, driven, close, violations, collisions = centre(self.w.goal), 0.0, math.inf, 0, 0
         inside = touching = False
@@ -320,13 +342,7 @@ class Trip:
             if n % DECIDE == 0:
                 self.decide()
             self.control()
-            mid = self.yaw + self.om * DT / 2
-            self.x += self.v * DT * math.cos(mid)
-            self.y += self.v * DT * math.sin(mid)
-            self.yaw = math.remainder(self.yaw + self.om * DT, 2 * math.pi)
-            driven += self.v * DT
-            for c in self.w.carts:
-                c.step(DT, (self.x, self.y))
+            driven += self.move()
             gap = min(math.dist((self.x, self.y), (c.x, c.y)) for c in self.w.carts) - TOUCH
             wall = min(wall, float(self.w.clearance(self.x, self.y)) - ROBOT_R)
             close = min(close, gap)

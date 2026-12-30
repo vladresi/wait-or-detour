@@ -112,6 +112,14 @@ def test_oldest_sighting_leaves_the_margin(gap):
     assert gap == pytest.approx(MARGIN, abs=0.001)
 
 
+def test_new_route_does_not_turn_back():
+    # the robot stopped here, 12 cm past a cell centre and too close to a rack for a shortcut
+    trip = Trip(make_world(14, 15), METHODS["Proposed"], 0.25, history(14))
+    for x in (6.96, 6.9998):
+        xy = trip.plan((x, 4.8748), []).xy
+        assert (np.diff(xy[:20, 0]) >= -1e-9).all()
+
+
 def test_article_direction_factor():
     # Eq. 6 at the middle of each interval
     assert [article.k_dir((i + 0.5) * math.pi / 16) for i in range(8)] == pytest.approx([0.85 + 0.05 * i for i in range(8)])
