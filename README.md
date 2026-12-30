@@ -47,10 +47,12 @@ The same 30 routes and the same decision code, now with motors, friction and con
 
 - **All arrived.** Trip times differ from the 2-D study by 0.4 s (median). Single trips differ by up to 32 s, when a cart gives way in one simulation and blocks the aisle in the other.
 - **The proposed robot never came too close.** The published method did so 37 to 91 times per km, already with 50 ms of delay. The replanning robot touched a cart twice, both times on the same route.
-- **The gain in time shrinks.** Against the published method: +2% with short blockages, −3% with long ones (95% interval: −15% to +5%). H2 fails here too.
+- **The gain in time shrinks.** Against the published method: +2% with short blockages, −3% with long ones (95% interval: −15% to +5%). H2 fails here too. Only the mixed records were used here, so the gain with records from the same site is a 2-D result.
 - **The assumed braking holds.** The robot really slows down by at least 0.8 m/s² with a wheel friction coefficient of 0.15 or more, with or without a 1 kg load, centred or 4 cm forward. At 0.1 it manages only 0.70 m/s², and the safety check would promise too much.
 
 Tables: [results/webots.md](results/webots.md).
+
+Full report as a Word file: [English](docs/Wait-or-detour-report.docx), [Romanian](docs/Documentatie-asteapta-sau-ocoleste.docx).
 
 ## A note on the paper's equations
 
