@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from aisle import survival
+from aisle import article, survival
 from aisle.plan import DIRS, astar, jps, octile
 from aisle.robot import METHODS, Trip
 from aisle.world import COLS, ROWS, history, make_world
@@ -110,3 +110,61 @@ def test_oldest_sighting_leaves_the_margin(gap):
         if t > age:
             v -= BRAKE * dt
     assert gap == pytest.approx(MARGIN, abs=0.001)
+
+
+def test_article_direction_factor():
+    # Eq. 6 at the middle of each interval
+    assert [article.k_dir((i + 0.5) * math.pi / 16) for i in range(8)] == pytest.approx([0.85 + 0.05 * i for i in range(8)])
+    assert article.k_dir(math.pi / 16) == pytest.approx(0.85) and article.k_dir(math.pi) == pytest.approx(1.2)
+    # 16 directions lie pi/8 apart, so the nearest one is never more than pi/16 away
+    assert max(article.deviation((r, c), (0, 0)) for r in range(-60, 61) for c in range(-60, 61)) <= math.pi / 16 + 1e-12
+
+
+def test_article_heuristic_fades_near_the_goal():
+    h = article.heuristic((0, 0), (0, 100))
+    assert h((0, 0), None) == pytest.approx(100 * (1 - 0.15 * (1 - math.exp(-5))))
+    assert h((0, 99), None) == pytest.approx(1 - 0.15 * (1 - math.exp(-0.05)))
+
+
+def test_article_weights():
+    # open space: all factors at their lowest or highest, then clipped (Table 1)
+    assert article.weights(0, 0, 1) == pytest.approx(np.array([0.25, 0.35, 0.32]) / 0.92)
+    assert article.weights(1, 1, 0) == pytest.approx(np.array([0.585, 0.65, 0.10]) / 1.335)
+
+
+def test_article_curvature():
+    assert article.curvature([(0, 0), (1, 0), (2, 0)]) == 0
+    assert article.curvature([(0, 0), (2, 0), (2, 2)]) == pytest.approx(math.pi / 2 / 4)
+
+
+def test_article_pruning_repeats_its_figure_1():
+    # x, y in cells, y upwards; the black rectangles of Fig. 1
+    racks = [(2, 5, 0, 1), (2, 5, 2, 3), (6, 7, 3, 5)]
+    s, p1, p2, p3, p4, p5, g = (0.5, 0.5), (1.5, 1.5), (4.5, 1.5), (5.5, 2.5), (6.5, 2.5), (7.5, 3.5), (8.5, 4.5)
+
+    def open_line(a, b):
+        t = np.linspace(0, 1, 2001)
+        x, y = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
+        return not any(((x > l) & (x < r) & (y > d) & (y < u)).any() for l, r, d, u in racks)
+    assert article.prune([s, p1, p2, p3, p4, p5, g], open_line) == [s, p1, p2, p4, g]
+
+
+def test_article_robot_keeps_its_route():
+    assert Trip(make_world(1, 15), METHODS["JPS-DWA adaptive"], 0.05, history(1)).run()["changes"] == 0
+
+
+@pytest.mark.parametrize("name", ["written", "intended"])
+def test_article_search_finds_a_valid_path(name):
+    rng = np.random.default_rng(1)
+    for _ in range(40):
+        free = (rng.random((20, 20)) > 0.25).tolist()
+        free[0][0] = free[19][19] = True
+        best = astar(free, (0, 0), (19, 19))
+        path, length, _ = jps(free, (0, 0), (19, 19), h=article.heuristic((0, 0), (19, 19), name == "intended"))
+        assert (path is None) == (best[0] is None)
+        if path:
+            assert length >= best[1] - 1e-9
+            for a, b in zip(path, path[1:]):
+                n = max(abs(b[0] - a[0]), abs(b[1] - a[1]))
+                assert (abs(b[0] - a[0]) in (0, n)) and (abs(b[1] - a[1]) in (0, n))
+                assert all(free[a[0] + (b[0] - a[0]) * i // n][a[1] + (b[1] - a[1]) * i // n] for i in range(n + 1))

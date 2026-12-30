@@ -1,31 +1,37 @@
 # Should a robot wait at a blocked aisle or take another route?
 
-**It depends on how well it knows the place.** Estimating how long the aisle will stay blocked saves about 10% of the trip time when blockages are short, and loses about 20% when they are long. Checking the whole braking path cuts close passes by 92%, and costs about 6% in time.
+**It depends on how well it knows the place.** Compared with the published method, which never leaves its first route, estimating how long the aisle will stay blocked costs about 4% with short blockages. With long ones it saves 13% to 19%, but only if the robot's records come from the same site. Checking the whole braking path cuts close passes by 92%, and costs about 6% in time.
 
 ![Two methods on the same route, short blockages](results/trip_2s.gif)
 
 Black: robot. Orange: carts that come out of a niche, block the aisle and go back. Shown four times faster.
 
-The question comes from a research report that builds on C. Gao et al., *Improved JPS and DWA path planning algorithm for mobile robots*, Mechatronics 118, 103540, [doi:10.1016/j.mechatronics.2026.103540](https://doi.org/10.1016/j.mechatronics.2026.103540). That article is not open access and **I have not read its full text**. The "JPS-DWA adaptive" method here is my reconstruction from a short description, so these results say nothing about the article's own numbers.
+The question comes from a research report that builds on C. Gao et al., *Improved JPS and DWA path planning algorithm for mobile robots*, Mechatronics 118, 103540, [doi:10.1016/j.mechatronics.2026.103540](https://doi.org/10.1016/j.mechatronics.2026.103540). "JPS-DWA adaptive" is that method, written from the equations in the paper. The authors share no code or data, so this is not their program.
 
 ## Results
 
-A simulated 6.5 × 9 m warehouse, 30 random routes, blockages of about 2 s or 15 s, sensor delay of 50 or 250 ms. Every method drives the same routes: 1,200 trips, all of which reached the goal without a collision.
+A simulated 6.5 × 9 m warehouse, 30 random routes, blockages of about 2 s or 15 s, sensor delay of 50 or 250 ms. Every method drives the same routes: 1,320 trips, all of which reached the goal without a collision.
 
 | Hypothesis in the report | Found | Verdict |
 |---|---|---|
 | H1. Hysteresis halves the route changes | −67% with short blockages, −36% with long ones | only for short blockages |
-| H2. Estimating the blocking time cuts the median trip time by 15% compared with JPS-DWA | −10% with short blockages, **+22%** with long ones | not confirmed |
-| H3. Checking the braking path cuts violations of the minimum distance by 80% | −92% (95% interval: 84% to 99%) | confirmed |
+| H2. Estimating the blocking time cuts the median trip time by 15% compared with JPS-DWA | +4% with short blockages, −11% with long ones (95% interval: −19% to 0%, not significant) | not confirmed |
+| H3. Checking the braking path cuts violations of the minimum distance by 80% | −92% (95% interval: 83% to 99%) | confirmed |
 
 ![Trip times](results/time.png)
 
-**Why H2 fails with long blockages.** Two separate reasons:
+**The published method always waits.** It plans one global route and never plans again; the local controller only steers around obstacles. In an aisle too narrow to pass, that means waiting: nearly ideal for 2 s, 63 s instead of 46 s per trip for 15 s.
 
-1. *Caution.* The proposed robot stops for a cart that is just coming out. JPS-DWA slips past it, sometimes with less than 1 cm to spare. Even a robot that knows the exact blocking time ("Oracle") is slower than JPS-DWA here.
-2. *Doubt.* The robot's records mix short and long blockages, so it first waits to find out which kind this is. With records from the same site, it matches a robot that always takes the detour and brakes just as carefully (ratio 1.01), and with short blockages it gains 11% to 15% over JPS-DWA.
+**Planning again at once is the opposite extreme.** "JPS-DWA replanning" always takes the route that is free now. It is the fastest method with long blockages and among the slowest with short ones. Against it, the proposed robot is 10% faster and 22% slower.
+
+**Why the proposed robot gains so little.** Two separate reasons:
+
+1. *Caution.* It stops for a cart that is just coming out. The replanning robot slips past it, sometimes with less than 1 cm to spare. Even a robot that knows the exact blocking time ("Oracle") is slower than that.
+2. *Doubt.* Its records mix short and long blockages, so it first waits to find out which kind this is. With records from the same site it equals the published method on short blockages (+0% to +2%) and beats it on long ones (−13% and −19%).
 
 Records from the wrong site remove the gain. The method is only as good as its records.
+
+**Old sightings are what break the published method.** With 50 ms of delay it comes too close 3 to 7 times per km, with 250 ms 74 to 81 times. Its speed limit (eq. 20) treats the cart as standing still and the sighting as fresh.
 
 **A rule without statistics is a serious rival.** "Wait as long as the detour would cost, then leave" is about 4% faster than the proposed method with short blockages and about 18% slower with long ones.
 
@@ -33,9 +39,18 @@ Records from the wrong site remove the gain. The method is only as good as its r
 
 All tables, tests and intervals: [results/summary.md](results/summary.md).
 
+## A note on the paper's equations
+
+Equation 6 gives a direction factor from 0.85 to 1.20, depending on the angle between the direction to the goal and the nearest of 16 reference directions (eq. 5). Those directions lie π/8 apart, so that angle is never more than π/16, and **the factor is always 0.85**. As printed, the "directional guidance" is the Manhattan distance scaled down by up to 15%.
+
+That still helps, for another reason: the Manhattan distance overestimates diagonal moves, and scaling it down corrects part of this. On 500 random 30 × 30 maps, paths were on average 2.6% longer than the shortest with the plain Manhattan distance and 0.3% longer with the paper's formula, for about twice as many expanded nodes. With the ordinary octile distance the excess is zero. The authors' code may differ from the printed equation. Measuring the angle from the search direction, which the text suggests, gave 2.0% here. Details: [results/heuristics.md](results/heuristics.md).
+
+This does not affect the results above.
+
 ## How it works
 
-- **Routes.** A* or Jump Point Search on a 25 cm grid, then shortened wherever the full footprint fits. Both find equally long grid paths. JPS expands about a quarter of the nodes.
+- **Published method.** Search, node removal, weights and speed limits follow eqs. 2 to 32 and Table 1.
+- **Other routes.** A* or Jump Point Search on a 25 cm grid, then shortened wherever the full footprint fits. Both find equally long grid paths. JPS expands about a quarter of the nodes.
 - **Waiting time.** A Kaplan-Meier estimate from 200 past blockages, a quarter of them not watched to the end.
 - **Decision.** Backward induction: at every moment, keep waiting or leave. A route change is charged 1 s and must win three times in a row.
 - **Driving.** Dynamic window approach. The braking check rejects any command after which the robot could not stop before the area the cart can reach by then.
@@ -43,6 +58,8 @@ All tables, tests and intervals: [results/summary.md](results/summary.md).
 ## Limitations
 
 - Simulation only. Braking (0.8 m/s²), cart speed and blocking times are assumptions, not measurements.
+- The paper does not say how its three scores are scaled, how many path nodes the curvature uses, or how far ahead a command is checked. I chose these. Other choices moved the medians by at most 1.5 s, but one of them (distance score capped at 0.5 m) left the robot stuck in 4 of 120 trips.
+- Speed limits, robot size and steering target are the same for all methods and are not the paper's: 0.35 m/s here, about 0.48 m/s there.
 - The robot is round and knows its own position exactly. The report also asks for loads that stick out, which I did not model.
 - Carts start when the robot comes near, so every route meets about three. Real aisles are quieter.
 - The robot thinks about the cart it sees, not about others it may meet on the detour. The oracle has the same blind spot, so it is not a true lower bound.
@@ -55,14 +72,15 @@ Needs [uv](https://docs.astral.sh/uv/), and ffmpeg for the animation.
 ```
 uv sync
 uv run pytest
-uv run python experiments/run.py        # about 80 s on 14 cores; --quick for a short trial
+uv run python experiments/run.py        # about 90 s on 14 cores; --quick for a short trial
 uv run python experiments/analyze.py
 uv run python experiments/animate.py
+uv run python experiments/heuristics.py  # the note on the equations
 ```
 
 ## Pe scurt, în română
 
-Un robot găsește culoarul blocat de un cărucior: așteaptă sau ocolește? Estimarea duratei blocajului scurtează drumul cu circa 10% la blocaje scurte, dar îl lungește cu circa 22% la cele lungi. Verificarea întregului drum de frânare reduce cu 92% trecerile prea apropiate. Articolul de pornire nu e cu acces liber și nu l-am citit integral: metoda lui e reconstruită aici după o descriere scurtă.
+Un robot găsește culoarul blocat de un cărucior: așteaptă sau ocolește? Metoda din articol nu își schimbă niciodată traseul, deci așteaptă mereu. Față de ea, estimarea duratei blocajului pierde circa 4% la blocaje scurte și câștigă 13–19% la cele lungi, dar numai cu istoric din același loc. Verificarea întregului drum de frânare reduce cu 92% trecerile prea apropiate. În plus, factorul de direcție din ecuația 6 a articolului iese mereu 0,85, deci nu ține cont de direcție.
 
 ## License
 

@@ -5,9 +5,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import survival
+from . import article, survival
 from .plan import astar, jps
-from .world import CART_R, CART_V, ROBOT_R, cell_at, centre, segment_distance
+from .world import CART_R, CART_V, CELL, COLS, ROBOT_R, ROWS, cell_at, centre, segment_distance
 
 DT = 0.05
 V_MAX, W_MAX = 0.35, 3.0          # m/s, rad/s (same robot as in the Webots model)
@@ -21,16 +21,17 @@ TOUCH = CART_R + ROBOT_R
 
 @dataclass(frozen=True)
 class Method:
-    planner: str = "jps"
+    planner: str = "jps"           # astar | jps | article
     adaptive: bool = True          # local weights follow the obstacle density
-    rule: str = "now"              # now | survival | timeout | oracle
+    rule: str = "now"              # stay | now | survival | timeout | oracle
     hysteresis: bool = False
     braking: bool = False          # check the whole stopping arc instead of a fixed horizon
 
 
 METHODS = {
     "A*-DWA": Method("astar", False),
-    "JPS-DWA adaptive": Method(),
+    "JPS-DWA adaptive": Method("article", rule="stay"),   # Gao et al.: one global route, never planned again
+    "JPS-DWA replanning": Method(),
     "Proposed": Method(rule="survival", hysteresis=True, braking=True),
     "no hysteresis": Method(rule="survival", braking=True),
     "no duration estimate": Method(hysteresis=True, braking=True),
@@ -47,6 +48,7 @@ class Route:
         step = np.hypot(*np.diff(points, axis=0).T)
         keep = np.concatenate(([True], step > 1e-9))
         points = points[keep]
+        self.nodes = points
         self.s = np.concatenate(([0.0], np.cumsum(step[step > 1e-9])))
         self.at = np.arange(0, self.s[-1] + 0.05, 0.05).clip(max=self.s[-1])
         self.xy = np.column_stack([np.interp(self.at, self.s, points[:, i]) for i in (0, 1)])
@@ -156,11 +158,14 @@ class Trip:
         blocked.discard(start)
         key = (self.m.planner, start, frozenset(blocked))
         if key not in self.w.paths:      # same question, same answer; the nodes still count
-            self.w.paths[key] = (jps if self.m.planner == "jps" else astar)(self.w.cells, start, self.w.goal, blocked)
+            h = article.heuristic(start, self.w.goal) if self.m.planner == "article" else None
+            self.w.paths[key] = (astar if self.m.planner == "astar" else jps)(self.w.cells, start, self.w.goal, blocked, h)
         path, _, n = self.w.paths[key]
         self.expanded += n
         if path is None:
             return None
+        if self.m.planner == "article":
+            return Route(article.prune([centre(c) for c in path], lambda a, b: self.w.open_line(a, b, ROBOT_R + 0.06)))
         return Route(shorten(self.w, cells(path), here, spots, self.m.planner == "jps"))
 
     def cost(self, route, spots, detour):
@@ -192,6 +197,8 @@ class Trip:
         return survival.cost_of_waiting(self.km, elapsed, through, reach, now + change, min(later, now + 2 * reach + 3) + change)
 
     def decide(self):
+        if self.m.rule == "stay":
+            return
         spots = self.spots()
         here = (self.x, self.y)
         ahead = self.route.first_hit(spots)
@@ -259,11 +266,20 @@ class Trip:
             gap = gap.min(axis=0)
             ok &= safe | (v < 1e-9)
             near = np.minimum(near, gap)
+        if self.m.planner == "article":
+            room = np.maximum(0, np.minimum(rooms.min(axis=0), near))     # eq. 20, racks and carts alike
+            ok &= (v <= np.sqrt(2 * room * BRAKE)) & (np.abs(w) <= np.sqrt(2 * room * W_ACC)) | (v < 1e-9)
         if not ok.any():
             self.v, self.om = max(0.0, self.v - BRAKE * DT), self.om
             return
         ex, ey = self.arc(v, w, v * 0.5, np.full_like(v, 0.5))
         heading = np.abs(np.remainder(np.arctan2(ty - ey, tx - ex) - self.yaw - w * 0.5 + math.pi, 2 * math.pi) - math.pi)
+        if self.m.planner == "article":
+            a, b, c = article.weights(*self.surroundings(ok))
+            score = a * (1 - heading / math.pi) + b * np.minimum(room / (article.RADIUS * CELL), 1) + c * v / V_MAX
+            best = int(np.where(ok, score, -np.inf).argmax())
+            self.v, self.om = float(v[best]), float(w[best])
+            return
         a, b, c = 1.0, 0.35, 0.15
         if self.m.adaptive:        # dense surroundings: clearance counts more, speed less
             r, q = cell_at(self.x, self.y)
@@ -273,6 +289,20 @@ class Trip:
         slow = (heading / math.pi) * a + b * (1 - v / V_MAX) + c * tight + 0.8 * v / V_MAX * (heading > 0.9)
         best = int(np.where(ok, slow, np.inf).argmin())
         self.v, self.om = float(v[best]), float(w[best])
+
+    def surroundings(self, ok):
+        """Path curvature, obstacle density and share of admissible commands (eqs. 23 to 25)."""
+        k = int(np.searchsorted(self.route.s, self.route.at[self.route.i]))
+        half = article.WINDOW // 2
+        nodes = self.route.nodes[max(0, k - half):k + half + 1] / CELL
+        n = int(article.RADIUS)
+        r, c = cell_at(self.x, self.y)
+        dr, dc = np.mgrid[-n:n + 1, -n:n + 1]
+        inside = np.hypot(dr, dc) <= article.RADIUS
+        rr, cc = r + dr[inside], c + dc[inside]
+        on_map = (rr >= 0) & (rr < ROWS) & (cc >= 0) & (cc < COLS)
+        taken = (~self.w.free[rr[on_map], cc[on_map]]).sum()
+        return article.curvature(nodes), min(1.0, taken / (math.pi * article.RADIUS ** 2)), ok.mean()
 
     def arc(self, v, w, travelled, t):
         """Positions after `travelled` metres on the circle given by v and w (w scales with v while braking)."""

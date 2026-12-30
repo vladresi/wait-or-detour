@@ -17,7 +17,7 @@ from aisle.world import CART_R, CELL, COLS, ROBOT_R, ROWS, history, make_world
 RESULTS = Path(__file__).resolve().parents[1] / "results"
 PX, TOP, GAP, SPEED, FPS = 16, 46, 24, 4, 15
 NAMES = ("JPS-DWA adaptive", "Proposed")
-LABEL = {"JPS-DWA adaptive": "Always the route that is free now", "Proposed": "Wait or detour, by expected time"}
+LABEL = {"JPS-DWA adaptive": "Never plans again (Gao et al.)", "Proposed": "Wait or detour, by expected time"}
 
 
 def typical_route(nominal):

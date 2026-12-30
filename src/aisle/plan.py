@@ -16,8 +16,9 @@ def _walkable(free, blocked):
     return lambda r, c: 0 <= r < rows and 0 <= c < cols and free[r][c] and (r, c) not in blocked
 
 
-def _search(start, goal, successors):
-    g, parent, done, heap = {start: 0.0}, {start: None}, set(), [(octile(start, goal), 0.0, start)]
+def _search(start, goal, successors, h=None):
+    h = h or (lambda node, _: octile(node, goal))
+    g, parent, done, heap = {start: 0.0}, {start: None}, set(), [(h(start, None), 0.0, start)]
     while heap:
         _, neg, node = heapq.heappop(heap)
         if node in done:
@@ -28,27 +29,29 @@ def _search(start, goal, successors):
             while node is not None:
                 path.append(node)
                 node = parent[node]
-            return path[::-1], g[goal], len(done)
+            return path[::-1], sum(map(octile, path, path[1:])), len(done)
         for nxt in successors(node, parent[node]):
+            if nxt in done:              # only matters when h overestimates
+                continue
             cost = g[node] + octile(node, nxt)
             if cost < g.get(nxt, math.inf) - 1e-12:
                 g[nxt], parent[nxt] = cost, node
-                heapq.heappush(heap, (cost + octile(nxt, goal), -cost, nxt))
+                heapq.heappush(heap, (cost + h(nxt, node), -cost, nxt))
     return None, math.inf, len(done)
 
 
-def astar(free, start, goal, blocked=frozenset()):
-    """Return (path, length in cells, expanded nodes)."""
+def astar(free, start, goal, blocked=frozenset(), h=None):
+    """Return (path, length in cells, expanded nodes). `h(node, parent)` replaces the octile distance."""
     ok = _walkable(free, blocked)
 
     def successors(node, _):
         r, c = node
         return [(r + dr, c + dc) for dr, dc in DIRS
                 if ok(r + dr, c + dc) and ok(r + dr, c) + ok(r, c + dc) + (not dr or not dc) >= 2]
-    return _search(start, goal, successors)
+    return _search(start, goal, successors, h)
 
 
-def jps(free, start, goal, blocked=frozenset()):
+def jps(free, start, goal, blocked=frozenset(), h=None):
     """Jump Point Search. Same path length as A*, fewer expanded nodes."""
     ok = _walkable(free, blocked)
 
@@ -90,4 +93,4 @@ def jps(free, start, goal, blocked=frozenset()):
     def successors(node, parent):
         out = [jump(node[0] + dr, node[1] + dc, dr, dc) for dr, dc in directions(node, parent)]
         return [n for n in out if n]
-    return _search(start, goal, successors)
+    return _search(start, goal, successors, h)

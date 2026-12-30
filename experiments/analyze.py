@@ -16,7 +16,7 @@ RESULTS = Path(__file__).resolve().parents[1] / "results"
 INK, SOFT, GRID, BLUE, ORANGE, GREY = "#191919", "#666666", "#e4e4e4", "#257de0", "#f47230", "#a9adb3"
 CONDITIONS = [(2, 50), (2, 250), (15, 50), (15, 250)]
 MAIN = ["A*-DWA", "JPS-DWA adaptive", "Proposed"]
-ORDER = MAIN + ["no hysteresis", "no duration estimate", "fixed-horizon check", "Timeout rule", "Oracle"]
+ORDER = MAIN + ["JPS-DWA replanning", "no hysteresis", "no duration estimate", "fixed-horizon check", "Timeout rule", "Oracle"]
 rng = np.random.default_rng(0)
 
 
@@ -76,11 +76,13 @@ def main():
     out += ["## Hypotheses of the report", "", "Ratio = proposed / comparison, 95% interval from a paired bootstrap over routes. p: Wilcoxon, Holm-adjusted over the four conditions.", "",
             "| Hypothesis | Condition | Ratio | 95% interval | p |", "|---|---|---|---|---|"]
     tests = [("H1 route changes vs no hysteresis (target 0.50)", "no hysteresis", "changes", np.sum),
-             ("H1 route changes vs JPS-DWA (target 0.50)", "JPS-DWA adaptive", "changes", np.sum),
-             ("H2 median time vs JPS-DWA (target 0.85)", "JPS-DWA adaptive", "time_s", np.median),
+             ("H1 route changes vs JPS-DWA replanning (target 0.50)", "JPS-DWA replanning", "changes", np.sum),
+             ("H2 median time vs JPS-DWA adaptive (target 0.85)", "JPS-DWA adaptive", "time_s", np.median),
+             ("H2 median time vs JPS-DWA replanning", "JPS-DWA replanning", "time_s", np.median),
              ("H2 median time vs no duration estimate", "no duration estimate", "time_s", np.median),
              ("H3 violations vs fixed-horizon check (target 0.20)", "fixed-horizon check", "violations", np.sum),
-             ("H3 violations vs JPS-DWA (target 0.20)", "JPS-DWA adaptive", "violations", np.sum),
+             ("H3 violations vs JPS-DWA adaptive (target 0.20)", "JPS-DWA adaptive", "violations", np.sum),
+             ("H3 violations vs JPS-DWA replanning", "JPS-DWA replanning", "violations", np.sum),
              ("Time vs timeout rule", "Timeout rule", "time_s", np.median),
              ("Time: braking check vs fixed-horizon check", "fixed-horizon check", "time_s", np.median)]
     for label, other, col, stat in tests:
@@ -89,7 +91,7 @@ def main():
             a, b = (np.column_stack([get(n, c, col) for c in conds]) for n in ("Proposed", other))
             r, lo, hi = ratio_ci(a, b, stat)
             out.append(f"| {label} | {group} | {r:.2f} | {lo:.2f} to {hi:.2f} | {f'{p[CONDITIONS.index(conds[0])]:.2g}' if len(conds) == 1 else ''} |")
-    for other in ("JPS-DWA adaptive", "no duration estimate"):
+    for other in ("JPS-DWA adaptive", "JPS-DWA replanning", "no duration estimate"):
         p = paired(get, "Proposed, right records", other, "time_s")
         for i, c in enumerate(CONDITIONS):
             r, lo, hi = ratio_ci(get("Proposed, right records", c, "time_s")[:, None], get(other, c, "time_s")[:, None], np.median)
@@ -97,7 +99,7 @@ def main():
     out += ["", "## Mean time when both kinds of blockage are equally common", "", "| Method | Mean time (s) |", "|---|---|"]
     out += [f"| {n} | {np.mean([get(n, c, 'time_s').mean() for c in CONDITIONS]):.1f} |" for n in names]
     out += ["", "## Search effort", "", "Expanded nodes per trip, all conditions: " + ", ".join(
-        f"{n} {np.mean([get(n, c, 'expanded').mean() for c in CONDITIONS]):.0f}" for n in MAIN[:2]) + "."]
+        f"{n} {np.mean([get(n, c, 'expanded').mean() for c in CONDITIONS]):.0f}" for n in ("A*-DWA", "JPS-DWA replanning", "JPS-DWA adaptive")) + "."]
     out += ["", "## How old may a sighting be?", "", f"Robot at {V_MAX} m/s, braking at {BRAKE} m/s², cart approaching head-on at up to {CART_V} m/s, {100 * MARGIN:.0f} cm left at the end.", "",
             "| Free distance to the cart (m) | Oldest usable sighting (s) |", "|---|---|"]
     out += [f"| {g:g} | {f'{a:.2f}' if (a := oldest_observation(g)) > 0 else 'none, slow down first'} |" for g in (0.2, 0.3, 0.4, 0.5, 0.75, 1.0, 1.5)]
@@ -105,7 +107,7 @@ def main():
     print("\n".join(out))
 
     plt.rcParams.update({"font.family": "Segoe UI", "font.size": 10, "text.color": INK, "axes.labelcolor": SOFT, "xtick.color": SOFT, "ytick.color": INK})
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), sharey=True, sharex=True)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5.0), sharey=True, sharex=True)
     for ax, d in zip(axes, (2, 15)):
         for y, n in enumerate(ORDER[::-1]):
             t = np.concatenate([get(n, (d, l), "time_s") for l in (50, 250)])
